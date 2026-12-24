@@ -1,4 +1,7 @@
+[![make.fun](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000) [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/ackniuw/crystal-vale-open-world/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000) [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/ackniuw/crystal-vale-open-world/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000)
+
 # Crystal Vale — Open World
+
 
 A tiny offline open-world adventure that runs from a single static HTML file.
 No build step, no CDN, no network, no dependencies.
