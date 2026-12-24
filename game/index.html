@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crystal Vale — Open World</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#87bfe8;font-family:system-ui,sans-serif}canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 8px #0009}
+#title{position:absolute;top:18px;left:22px;font-size:28px;font-weight:800;letter-spacing:.04em}
+#sub{position:absolute;top:54px;left:22px;font-size:14px;opacity:.92}
+#quest{position:absolute;top:18px;right:22px;background:#10182899;border:1px solid #ffffff55;border-radius:14px;padding:12px 16px;min-width:210px}
+#quest b{color:#ffe27a}#bar{height:8px;background:#ffffff33;border-radius:99px;margin-top:8px;overflow:hidden}#fill{height:100%;width:0;background:linear-gradient(90deg,#57e6ff,#ffe27a)}
+#help{position:absolute;bottom:18px;left:22px;background:#10182888;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.55}
+#msg{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);font-size:22px;font-weight:800;color:#ffe27a;opacity:0;transition:opacity .3s}
+#map{position:absolute;right:22px;bottom:18px;width:132px;height:132px;background:#10233a99;border:1px solid #fff8;border-radius:50%}
+</style></head><body><canvas id="c"></canvas>
+<div id="hud"><div id="title">✦ CRYSTAL VALE</div><div id="sub">An offline open-world micro-adventure</div>
+<div id="quest"><b>Quest: Dawn Crystals</b><div id="qtext">Collect 0 / 12 crystals</div><div id="bar"><div id="fill"></div></div><div id="clock">☀ Day 1 · 09:00</div></div>
+<div id="help">WASD / Arrows — move &nbsp;·&nbsp; Space — jump<br>Shift — sprint &nbsp;·&nbsp; Drag mouse — orbit camera<br>E — light the shrine when crystals are complete</div>
+<div id="msg"></div><canvas id="map" width="264" height="264"></canvas></div>
+<script>
+"use strict";
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),map=document.getElementById('map').getContext('2d');
+let W,H,DPR;function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}addEventListener('resize',resize);resize();
+// deterministic world
+let seed=1234567;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const N=72,S=2; // world units per tile
+const heightAt=(x,z)=>{const d=Math.hypot(x,z);return Math.max(0,Math.sin(x*.11)*1.4+Math.cos(z*.09)*1.2+Math.sin((x+z)*.045)*2.2-d*.018)};
+const tiles=[];for(let iz=-N/2;iz<N/2;iz++)for(let ix=-N/2;ix<N/2;ix++){const x=ix*S,z=iz*S,h=heightAt(x,z);const lake=h<.25&&Math.hypot(x-24,z+20)<18;tiles.push({x,z,h,lake,shade:rnd()})}
+const trees=[],rocks=[],houses=[],crystals=[];
+for(let i=0;i<260;i++){const x=(rnd()-.5)*128,z=(rnd()-.5)*128;if(Math.hypot(x,z)>9&&heightAt(x,z)>.45)trees.push({x,z,h:heightAt(x,z),s:.8+rnd()*.9,p:rnd()})}
+for(let i=0;i<90;i++){const x=(rnd()-.5)*130,z=(rnd()-.5)*130;rocks.push({x,z,h:heightAt(x,z),s:.4+rnd()})}
+[[-16,-10],[14,-18],[-22,16],[20,14],[0,-28]].forEach(([x,z])=>houses.push({x,z,h:heightAt(x,z)}));
+for(let i=0;i<12;i++){const a=i/12*Math.PI*2,r=18+(i%4)*11,x=Math.cos(a)*r,z=Math.sin(a)*r;crystals.push({x,z,h:heightAt(x,z)+1.6,got:false,ph:rnd()*6})}
+const shrine={x:0,z:-38,h:heightAt(0,-38)};
+const P={x:0,z:10,y:0,vy:0,face:Math.PI,ground:true};P.y=heightAt(P.x,P.z);
+let camYaw=.0,camPitch=.48,keys={},drag=null,time=.32,day=1,got=0,won=false,msgT=0;
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' ')e.preventDefault();if(e.key.toLowerCase()==='e')tryShrine()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('pointerdown',e=>drag={x:e.clientX,y:e.clientY});addEventListener('pointerup',()=>drag=null);
+addEventListener('pointermove',e=>{if(!drag)return;camYaw-=(e.clientX-drag.x)*.006;camPitch=Math.max(.18,Math.min(1.05,camPitch+(e.clientY-drag.y)*.004));drag={x:e.clientX,y:e.clientY}});
+function showMsg(t){const m=document.getElementById('msg');m.textContent=t;m.style.opacity=1;msgT=3}
+function tryShrine(){if(Math.hypot(P.x-shrine.x,P.z-shrine.z)>7)return;if(got<12){showMsg(`The shrine sleeps… ${12-got} crystals remain`)}else if(!won){won=true;showMsg('✦ DAWN RESTORED — YOU WIN! ✦')}}
+const lerp=(a,b,t)=>a+(b-a)*t,mix=(a,b,t)=>a.map((v,i)=>Math.round(lerp(v,b[i],t)));
+function skyColors(){const s=Math.sin((time-.25)*Math.PI*2); // 1 noon -1 midnight
+ const dayC=[126,196,238],dusk=[250,150,105],night=[13,22,52];
+ if(s>0.25)return{top:mix(dayC,[70,150,225],s),bot:mix([205,238,255],dayC,s),sun:s};
+ if(s>-0.25){const t=(s+.25)/.5;return{top:mix(night,dusk,t),bot:mix([35,45,90],[255,190,130],t),sun:s}}
+ return{top:night,bot:[28,38,78],sun:s}}
+let last=performance.now();
+function frame(now){requestAnimationFrame(frame);let dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw()}
+requestAnimationFrame(frame);
+function update(dt){
+ time+=dt/180;if(time>=1){time-=1;day++}
+ let mx=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+ let mz=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+ if(mx||mz){const len=Math.hypot(mx,mz);mx/=len;mz/=len;const sp=(keys['shift']?15:8.5)*dt;
+  const sin=Math.sin(camYaw),cos=Math.cos(camYaw);
+  const wx=mx*cos-mz*sin,wz=-mx*sin-mz*cos; // camera-relative
+  P.x=Math.max(-68,Math.min(68,P.x+wx*sp));P.z=Math.max(-68,Math.min(68,P.z+wz*sp));P.face=Math.atan2(wx,wz)}
+ const g=heightAt(P.x,P.z);
+ if(keys[' ']&&P.ground){P.vy=8.5;P.ground=false}
+ if(!P.ground){P.vy-=22*dt;P.y+=P.vy*dt;if(P.y<=g){P.y=g;P.vy=0;P.ground=true}}
+ else P.y=g;
+ for(const c of crystals)if(!c.got&&Math.hypot(P.x-c.x,P.z-c.z)<2.2&&Math.abs(P.y+1-c.h)<3){c.got=true;got++;showMsg(`✦ Crystal ${got} / 12`);updateQuest()}
+ if(msgT>0){msgT-=dt;if(msgT<=0)document.getElementById('msg').style.opacity=0}
+ const hh=Math.floor(time*24),mm=Math.floor((time*24-hh)*60);
+ document.getElementById('clock').textContent=`${time>.28&&time<.78?'☀':'☾'} Day ${day} · ${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}${won?' · ✦ Dawn restored':''}`;
+}
+function updateQuest(){document.getElementById('qtext').textContent=got<12?`Collect ${got} / 12 crystals`:'Return to the north shrine and press E';document.getElementById('fill').style.width=(got/12*100)+'%'}
+function project(x,y,z,cam){let dx=x-cam.x,dy=y-cam.y,dz=z-cam.z;
+ const cy=Math.cos(-camYaw),sy=Math.sin(-camYaw);let rx=dx*cy-dz*sy,rz=dx*sy+dz*cy;
+ const cp=Math.cos(-camPitch),sp=Math.sin(-camPitch);let ry=dy*cp-rz*sp;rz=dy*sp+rz*cp;
+ if(rz<1.2)return null;const f=H*1.05;return{x:W/2+rx*f/rz,y:H*.54-ry*f/rz,s:f/rz,z:rz}}
+function poly(pts,fill){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
+function draw(){
+ const sc=skyColors(),rgb=a=>`rgb(${a[0]},${a[1]},${a[2]})`;
+ const gr=ctx.createLinearGradient(0,0,0,H);gr.addColorStop(0,rgb(sc.top));gr.addColorStop(1,rgb(sc.bot));ctx.fillStyle=gr;ctx.fillRect(0,0,W,H);
+ // sun/moon + stars
+ const sa=(time-.25)*Math.PI*2,sx=W*.78-Math.cos(sa)*W*.32,sy=H*.42-Math.sin(sa)*H*.3;
+ if(sc.sun<.1){ctx.fillStyle='#ffffffcc';for(let i=0;i<90;i++){const x=(i*173)%W,y=(i*97)%(H*.55);ctx.globalAlpha=.35+((i*37)%60)/100;ctx.fillRect(x,y,2,2)}ctx.globalAlpha=1}
+ ctx.beginPath();ctx.arc(sx,sy,sc.sun>0?34:24,0,7);ctx.fillStyle=sc.sun>0?'#fff3a6':'#eef2ff';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=45;ctx.fill();ctx.shadowBlur=0;
+ // clouds
+ ctx.fillStyle=sc.sun>0?'#ffffffd9':'#ffffff33';for(let i=0;i<7;i++){const x=((i*271+performance.now()*.008)%(W+300))-150,y=55+(i*53)%170;ctx.beginPath();ctx.ellipse(x,y,72,20,0,0,7);ctx.ellipse(x+42,y+6,52,16,0,0,7);ctx.fill()}
+ const dist=24,cam={x:P.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,y:P.y+Math.sin(camPitch)*dist+3,z:P.z-Math.cos(camYaw)*Math.cos(camPitch)*dist};
+ const light=.38+.62*Math.max(0,sc.sun+.25);
+ const shade=(r,g,b,m=1)=>`rgb(${Math.min(255,r*light*m)|0},${Math.min(255,g*light*m)|0},${Math.min(255,b*light*m)|0})`;
+ // terrain quads sorted far->near
+ const quads=[];
+ for(const t of tiles){const dx=t.x-P.x,dz=t.z-P.z;if(dx*dx+dz*dz>3600)continue;
+  const c=[[t.x-S/2,t.z-S/2],[t.x+S/2,t.z-S/2],[t.x+S/2,t.z+S/2],[t.x-S/2,t.z+S/2]].map(([x,z])=>project(x,t.lake?.18:heightAt(x,z),z,cam));
+  if(c.some(p=>!p))continue;quads.push({t,c,z:c[0].z})}
+ quads.sort((a,b)=>b.z-a.z);
+ for(const{t,c}of quads){let col;if(t.lake)col=shade(55,150,205,.9+t.shade*.25);else if(t.h>4.3)col=shade(150,145,140);else if(t.h>2.4)col=shade(112,165,92);else col=shade(74,168,84,.82+t.shade*.35);poly(c,col)}
+ const objs=[];
+ const add=(z,fn)=>objs.push({z,fn});
+ for(const tr of trees){const p=project(tr.x,tr.h,tr.z,cam);if(!p||p.z>70)continue;add(p.z,()=>{const s=p.s*tr.s;
+  ctx.fillStyle=shade(105,72,45);ctx.fillRect(p.x-.12*s,p.y-1.5*s,.24*s,1.5*s);
+  ctx.fillStyle=shade(tr.p>.5?35:48,tr.p>.5?125:150,62);
+  for(let i=0;i<3;i++){const w=(1.5-i*.32)*s,y=p.y-(1.2+i*.85)*s;ctx.beginPath();ctx.moveTo(p.x-w/2,y);ctx.lineTo(p.x+w/2,y);ctx.lineTo(p.x,y-1.25*s);ctx.fill()}})}
+ for(const r of rocks){const p=project(r.x,r.h,r.z,cam);if(!p||p.z>62)continue;add(p.z,()=>{ctx.fillStyle=shade(135,138,145);ctx.beginPath();ctx.ellipse(p.x,p.y-.3*p.s*r.s,.65*p.s*r.s,.45*p.s*r.s,0,0,7);ctx.fill()})}
+ for(const hs of houses){const p=project(hs.x,hs.h,hs.z,cam);if(!p)continue;add(p.z,()=>{const s=p.s;
+  ctx.fillStyle=shade(238,220,190);ctx.fillRect(p.x-1.7*s,p.y-2.2*s,3.4*s,2.2*s);
+  ctx.fillStyle=shade(178,74,58);ctx.beginPath();ctx.moveTo(p.x-2*s,p.y-2.2*s);ctx.lineTo(p.x+2*s,p.y-2.2*s);ctx.lineTo(p.x,p.y-3.6*s);ctx.fill();
+  ctx.fillStyle=shade(90,58,38);ctx.fillRect(p.x-.35*s,p.y-1.35*s,.7*s,1.35*s);
+  ctx.fillStyle=sc.sun<.15?'#ffd76a':shade(120,190,225);ctx.fillRect(p.x-1.25*s,p.y-1.8*s,.6*s,.6*s);ctx.fillRect(p.x+.65*s,p.y-1.8*s,.6*s,.6*s)})}
+ // shrine
+ {const p=project(shrine.x,shrine.h,shrine.z,cam);if(p)add(p.z,()=>{const s=p.s;ctx.fillStyle=shade(210,205,220);
+  [-1.6,1.6].forEach(o=>ctx.fillRect(p.x+o*s-.28*s,p.y-4.6*s,.56*s,4.6*s));
+  ctx.fillRect(p.x-2.3*s,p.y-5.2*s,4.6*s,.6*s);
+  const pulse=1+Math.sin(performance.now()*.004)*.15;ctx.fillStyle=won?'#ffe27a':'#8be9ff';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=28;
+  ctx.beginPath();ctx.moveTo(p.x,p.y-4.1*s*pulse);ctx.lineTo(p.x+.55*s,p.y-3.1*s);ctx.lineTo(p.x,p.y-2.1*s);ctx.lineTo(p.x-.55*s,p.y-3.1*s);ctx.fill();ctx.shadowBlur=0})}
+ for(const c of crystals){if(c.got)continue;const bob=Math.sin(performance.now()*.003+c.ph)*.25,p=project(c.x,c.h+bob,c.z,cam);if(!p)continue;
+  add(p.z,()=>{const s=p.s;ctx.fillStyle='#7df3ff';ctx.shadowColor='#57e6ff';ctx.shadowBlur=24;
+   ctx.beginPath();ctx.moveTo(p.x,p.y-.95*s);ctx.lineTo(p.x+.42*s,p.y);ctx.lineTo(p.x,p.y+.95*s);ctx.lineTo(p.x-.42*s,p.y);ctx.fill();ctx.shadowBlur=0;
+   ctx.fillStyle='#ffffff';ctx.beginPath();ctx.moveTo(p.x,p.y-.55*s);ctx.lineTo(p.x+.18*s,p.y);ctx.lineTo(p.x,p.y+.55*s);ctx.lineTo(p.x-.18*s,p.y);ctx.fill()})}
+ // player (cute explorer, back view)
+ {const p=project(P.x,P.y,P.z,cam);if(p)add(p.z,()=>{const s=p.s,bob=P.ground&&(keys['w']||keys['a']||keys['s']||keys['d'])?Math.abs(Math.sin(performance.now()*.012))*.12*s:0;
+  ctx.fillStyle='#00000033';ctx.beginPath();ctx.ellipse(p.x,p.y,.55*s,.18*s,0,0,7);ctx.fill();
+  ctx.fillStyle='#3556c9';ctx.fillRect(p.x-.34*s,p.y-1.05*s-bob,.68*s,.75*s); // coat
+  ctx.fillStyle='#f2c79b';ctx.beginPath();ctx.arc(p.x,p.y-1.45*s-bob,.42*s,0,7);ctx.fill(); // head
+  ctx.fillStyle='#6b4423';ctx.beginPath();ctx.arc(p.x,p.y-1.58*s-bob,.44*s,Math.PI,0);ctx.fill(); // hair
+  ctx.fillStyle='#e8b13c';ctx.fillRect(p.x-.5*s,p.y-1.62*s-bob,1*s,.13*s); // hat brim
+  ctx.fillStyle='#8a5a2b';ctx.fillRect(p.x-.28*s,p.y-1.0*s-bob,.56*s,.55*s); // backpack
+  ctx.fillStyle='#263238';ctx.fillRect(p.x-.32*s,p.y-.34*s-bob,.24*s,.34*s);ctx.fillRect(p.x+.08*s,p.y-.34*s-bob,.24*s,.34*s)})}
+ objs.sort((a,b)=>b.z-a.z).forEach(o=>o.fn());
+ if(won){ctx.fillStyle='#ffe27a';for(let i=0;i<70;i++){const x=(i*197+performance.now()*.05*(1+i%3))%W,y=(i*131+performance.now()*.03)%H;ctx.fillRect(x,y,4,4)}}
+ drawMap();
+}
+function drawMap(){map.clearRect(0,0,264,264);map.fillStyle='#2e7d4f';map.beginPath();map.arc(132,132,128,0,7);map.fill();
+ map.fillStyle='#3d9bd6';map.beginPath();map.ellipse(132+24*1.7,132-20*1.7,34,26,0,0,7);map.fill();
+ map.fillStyle='#7df3ff';for(const c of crystals)if(!c.got){map.beginPath();map.arc(132+c.x*1.7,132+c.z*1.7,4,0,7);map.fill()}
+ map.fillStyle='#ffe27a';map.font='20px sans-serif';map.fillText('✦',124+shrine.x*1.7,140+shrine.z*1.7);
+ map.fillStyle='#fff';map.beginPath();map.arc(132+P.x*1.7,132+P.z*1.7,7,0,7);map.fill();map.strokeStyle='#3556c9';map.lineWidth=3;map.stroke();
+ map.fillStyle='#fff';map.font='bold 20px sans-serif';map.fillText('N',124,28)}
+updateQuest();
+// screenshot/demo hooks: ?demo=1&x=..&z=..&yaw=..&time=..&got=..
+const q=new URLSearchParams(location.search);
+if(q.has('demo')){P.x=+q.get('x')||0;P.z=+q.get('z')||10;P.y=heightAt(P.x,P.z);camYaw=+q.get('yaw')||0;time=+q.get('time')||.32;const g=+q.get('got')||0;crystals.slice(0,g).forEach(c=>c.got=true);got=g;if(q.get('won'))won=true;updateQuest()}
+</script></body></html>
